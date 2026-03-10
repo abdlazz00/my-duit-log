@@ -1,8 +1,14 @@
 import { useForm } from '@inertiajs/react';
 import { v4 as uuidv4 } from 'uuid';
 import { db } from '@/db';
+import { useState, useRef } from 'react';
+import axios from 'axios';
 
 export default function TransactionBottomSheet({ isOpen, onClose, categories }) {
+    // State untuk efek loading AI
+    const [isScanning, setIsScanning] = useState(false);
+    const fileInputRef = useRef(null);
+
     const { data, setData, post, processing, reset } = useForm({
         type: 'expense',
         amount: '',
@@ -25,6 +31,68 @@ export default function TransactionBottomSheet({ isOpen, onClose, categories }) 
     const formatDisplayNumber = (value) => {
         if (!value) return '';
         return new Intl.NumberFormat('id-ID').format(value);
+    };
+
+    // --- FUNGSI KLIK TOMBOL KAMERA ---
+    const handleScanClick = () => {
+        if (!navigator.onLine) {
+            window.dispatchEvent(new CustomEvent('show-toast', { detail: '⚠️ Fitur AI butuh internet (Online)!' }));
+            return;
+        }
+        fileInputRef.current.click(); // Buka kamera/galeri HP
+    };
+
+    // --- FUNGSI KIRIM FOTO KE AI ---
+    const handleFileChange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        // Batasi ukuran maksimal 5MB biar prosesnya cepat
+        if (file.size > 5 * 1024 * 1024) {
+            window.dispatchEvent(new CustomEvent('show-toast', { detail: '⚠️ Ukuran foto maksimal 5MB!' }));
+            return;
+        }
+
+        setIsScanning(true);
+        const formData = new FormData();
+        formData.append('receipt', file);
+
+        try {
+            // Kirim ke Backend Laravel yang udah kita buat tadi
+            const response = await axios.post('/transactions/scan', formData, {
+                headers: { 'Content-Type': 'multipart/form-data' }
+            });
+
+            const aiData = response.data; // Contoh isi: { amount: 50000, category: "Makan", note: "KFC" }
+
+            // 1. Coba cari ID kategori yang cocok dengan tebakan AI
+            let matchedCategoryId = '';
+            if (aiData.category) {
+                const matchedCat = categories.find(c =>
+                    c.type === 'expense' &&
+                    c.name.toLowerCase().includes(aiData.category.toLowerCase())
+                );
+                if (matchedCat) matchedCategoryId = matchedCat.id;
+            }
+
+            // 2. Auto-Fill Form dengan data dari AI!
+            setData({
+                ...data,
+                type: 'expense', // Struk belanja pasti pengeluaran
+                amount: aiData.amount ? aiData.amount.toString() : data.amount,
+                note: aiData.note || data.note,
+                category_id: matchedCategoryId || data.category_id,
+            });
+
+            window.dispatchEvent(new CustomEvent('show-toast', { detail: '✨ Berhasil membaca struk!' }));
+        } catch (error) {
+            console.error("AI Scan Error:", error);
+            const errMsg = error.response?.data?.error || '❌ Gagal membaca struk. Pastikan foto jelas dan terang.';
+            window.dispatchEvent(new CustomEvent('show-toast', { detail: errMsg }));
+        } finally {
+            setIsScanning(false);
+            e.target.value = ''; // Reset input file biar bisa jepret ulang kalau salah
+        }
     };
 
     const submit = async (e) => {
@@ -80,10 +148,26 @@ export default function TransactionBottomSheet({ isOpen, onClose, categories }) 
 
                 <div className="p-6 overflow-y-auto no-scrollbar pb-10 flex-1">
                     <form onSubmit={submit}>
-                        <div className="flex bg-gray-100 dark:bg-gray-700 p-1 rounded-2xl mb-6 transition-colors">
+                        <div className="flex bg-gray-100 dark:bg-gray-700 p-1 rounded-2xl mb-4 transition-colors">
                             <button type="button" onClick={() => setData('type', 'expense')} className={`flex-1 py-3 text-sm font-bold rounded-xl transition-colors ${data.type === 'expense' ? 'bg-white dark:bg-gray-800 text-red-600 dark:text-red-400 shadow' : 'text-gray-400 dark:text-gray-400'}`}>Uang Keluar</button>
                             <button type="button" onClick={() => setData('type', 'income')} className={`flex-1 py-3 text-sm font-bold rounded-xl transition-colors ${data.type === 'income' ? 'bg-white dark:bg-gray-800 text-green-600 dark:text-green-400 shadow' : 'text-gray-400 dark:text-gray-400'}`}>Uang Masuk</button>
                         </div>
+
+                        {/* --- TOMBOL SCAN STRUK AI --- */}
+                        {data.type === 'expense' && (
+                            <div className="mb-4 flex justify-center">
+                                {/* capture="environment" akan otomatis membuka kamera belakang di HP */}
+                                <input type="file" accept="image/*" capture="environment" ref={fileInputRef} className="hidden" onChange={handleFileChange} />
+                                <button
+                                    type="button"
+                                    onClick={handleScanClick}
+                                    disabled={isScanning || processing}
+                                    className={`flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-bold transition-all shadow-sm border-2 ${isScanning ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-500 border-blue-200 dark:border-blue-800 animate-pulse' : 'bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 border-blue-100 dark:border-blue-900/50 hover:bg-blue-50 dark:hover:bg-blue-900/30 active:scale-95'}`}
+                                >
+                                    {isScanning ? '⏳ AI Sedang Membaca...' : '📷 Scan Struk (Auto-Fill)'}
+                                </button>
+                            </div>
+                        )}
 
                         <div className="mb-6 px-4">
                             <p className="text-gray-400 text-sm mb-2 font-medium text-center">Berapa jumlahnya?</p>
@@ -118,15 +202,13 @@ export default function TransactionBottomSheet({ isOpen, onClose, categories }) 
                             <input type="text" value={data.note} onChange={(e) => setData('note', e.target.value)} placeholder="Catatan (opsional)..." className="w-full bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 text-gray-800 dark:text-white dark:placeholder-gray-400 rounded-xl px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-blue-100 dark:focus:ring-blue-900 transition" />
                         </div>
 
-                        <button type="submit" disabled={processing} className={`w-full text-white font-bold text-lg py-4 rounded-2xl shadow-lg transition active:scale-95 flex justify-center items-center gap-2 ${data.type === 'expense' ? 'bg-red-500 hover:bg-red-600' : 'bg-green-500 hover:bg-green-600'} ${processing && 'opacity-70'}`}>
+                        <button type="submit" disabled={processing || isScanning} className={`w-full text-white font-bold text-lg py-4 rounded-2xl shadow-lg transition active:scale-95 flex justify-center items-center gap-2 ${data.type === 'expense' ? 'bg-red-500 hover:bg-red-600' : 'bg-green-500 hover:bg-green-600'} ${(processing || isScanning) && 'opacity-70'}`}>
                             {processing ? 'Menyimpan...' : 'Simpan Catatan'}
                         </button>
                     </form>
                 </div>
             </div>
 
-            {/* --- PERBAIKAN ANIMASI DI SINI --- */}
-            {/* Ditambahkan translate(-50%, ...) supaya posisinya tetap di tengah saat meluncur naik */}
             <style dangerouslySetInnerHTML={{__html: `@keyframes slideUp { from { transform: translate(-50%, 100%); } to { transform: translate(-50%, 0); } }`}} />
         </>
     );

@@ -34,6 +34,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/transactions', [TransactionController::class, 'store'])->name('transactions.store');
     Route::delete('/transactions/{transaction}', [TransactionController::class, 'destroy'])->name('transactions.destroy');
     Route::post('/transactions/sync', [TransactionController::class, 'sync'])->name('transactions.sync');
+    Route::post('/transactions/scan', [TransactionController::class, 'scanReceipt'])->name('transactions.scan');
 
 
     // --- 3. Rute Kategori ---

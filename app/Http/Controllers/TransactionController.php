@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Category;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
 use Inertia\Inertia;
 use App\Models\Transaction;
 use App\Actions\Transactions\CreateTransactionAction;
@@ -138,16 +139,15 @@ class TransactionController extends Controller
         }
 
         foreach ($transactions as $trx) {
-            // Cek biar nggak duplikat
             if (!Transaction::where('id', $trx['id'])->exists()) {
                 Transaction::create([
                     'id' => $trx['id'],
-                    'user_id' => auth()->id(), // Ambil dari session login
+                    'user_id' => auth()->id(),
                     'category_id' => $trx['category_id'],
                     'type' => $trx['type'],
                     'amount' => $trx['amount'],
                     'note' => $trx['note'] ?? null,
-                    'transaction_date' => now(), // Catat waktu sinkronisasi
+                    'transaction_date' => now(),
                 ]);
             }
         }
@@ -163,5 +163,71 @@ class TransactionController extends Controller
         $transaction->delete();
 
         return redirect()->back()->with('success', 'Catatan berhasil dihapus!');
+    }
+
+    public function scanReceipt(Request $request)
+    {
+        $request->validate([
+            'receipt' => ['required', 'image', 'max:5120'],
+        ]);
+
+        $image = $request->file('receipt');
+        $imageData = base64_encode(file_get_contents($image->getRealPath()));
+        $mimeType = $image->getMimeType();
+
+        $apiKey = env('GEMINI_API_KEY');
+
+        if (empty($apiKey)) {
+            return response()->json(['error' => 'API Key Gemini belum terbaca di Laravel! Coba jalankan php artisan config:clear'], 500);
+        }
+
+        $url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={$apiKey}";
+
+        $prompt = 'Kamu adalah asisten pencatat keuangan pintar. Baca struk belanja di foto ini. ' .
+            'Tugasmu: 1) Cari total belanjanya (hanya angka bulat, tanpa titik/koma/Rp). 2) Tebak kategori pengeluarannya (misal: Belanja, Makan, Transportasi). 3) Buat catatan singkat (misal nama tokonya). ' .
+            'Kembalikan jawabanmu HANYA dalam format JSON dengan key: "amount" (integer), "category" (string), "note" (string). Jangan tambahkan teks lain, jangan gunakan block markdown.';
+
+        try {
+            $response = Http::withoutVerifying()
+                ->timeout(30)
+                ->post($url, [
+                    'contents' => [
+                        [
+                            'parts' => [
+                                ['text' => $prompt],
+                                [
+                                    'inlineData' => [
+                                        'mimeType' => $mimeType,
+                                        'data' => $imageData,
+                                    ]
+                                ]
+                            ]
+                        ]
+                    ]
+                ]);
+
+            if ($response->successful()) {
+                $candidates = $response->json('candidates');
+                if (isset($candidates[0]['content']['parts'][0]['text'])) {
+                    $text = $candidates[0]['content']['parts'][0]['text'];
+
+                    $text = str_replace(['```json', '```', "\n", "\r"], '', $text);
+                    $data = json_decode(trim($text), true);
+
+                    if ($data && isset($data['amount'])) {
+                        return response()->json($data);
+                    }
+
+                    return response()->json(['error' => 'AI membalas dengan format aneh: ' . $text], 500);
+                }
+            }
+
+            // Cekap 3: Kalau Google nolak, tampilkan alasan penolakannya!
+            $googleError = $response->json('error.message', 'Gagal koneksi ke Google API');
+            return response()->json(['error' => 'Kata Google: ' . $googleError], 500);
+
+        } catch (\Exception $e) {
+            return response()->json(['error' => 'Koneksi Putus: ' . $e->getMessage()], 500);
+        }
     }
 }
