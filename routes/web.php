@@ -32,9 +32,9 @@ Route::middleware('auth')->group(function () {
     Route::get('/history', [TransactionController::class, 'history'])->name('history');
     Route::get('/statistics', [TransactionController::class, 'statistics'])->name('statistics');
     Route::post('/transactions', [TransactionController::class, 'store'])->name('transactions.store');
+    Route::delete('/transactions/{transaction}', [TransactionController::class, 'destroy'])->name('transactions.destroy');
     Route::post('/transactions/sync', [TransactionController::class, 'sync'])->name('transactions.sync');
 
-    // (Catatan: Route get('/profile') yang ngarah ke TransactionController SUDAH DIHAPUS karena dobel)
 
     // --- 3. Rute Kategori ---
     Route::get('/categories', [CategoryController::class, 'index'])->name('categories.index');

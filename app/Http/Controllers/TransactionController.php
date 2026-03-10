@@ -154,4 +154,14 @@ class TransactionController extends Controller
 
         return response()->json(['message' => 'Sinkronisasi berhasil!', 'count' => count($transactions)]);
     }
+
+    public function destroy(Transaction $transaction)
+    {
+        if ($transaction->user_id !== auth()->id()) {
+            abort(403);
+        }
+        $transaction->delete();
+
+        return redirect()->back()->with('success', 'Catatan berhasil dihapus!');
+    }
 }
